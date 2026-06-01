@@ -1,0 +1,19 @@
+[Unit]
+Description=Discord Music Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/discord-music-bot
+EnvironmentFile=/opt/discord-music-bot/.env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:/opt/discord-music-bot/.local/bin:/home/discord-music-bot/.local/bin
+ExecStart=/usr/bin/node /opt/discord-music-bot/dist/index.js
+Restart=on-failure
+RestartSec=5
+User=discord-music-bot
+Group=discord-music-bot
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
