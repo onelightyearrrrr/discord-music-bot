@@ -70,9 +70,9 @@ export class MusicService {
     return "Stopped playback, cleared the queue, and left the voice channel.";
   }
 
-  loop(voiceChannelId: string): string {
+  repeat(voiceChannelId: string): string {
     const session = this.requireSessionInVoiceChannel(voiceChannelId);
-    return session.toggleLoop();
+    return session.toggleRepeat();
   }
 
   private async getOrCreateSession(
@@ -131,7 +131,7 @@ class MusicSession {
   private readonly player: AudioPlayer;
   private readonly queue: Track[] = [];
   private current: Track | undefined;
-  private loopEnabled = false;
+  private repeatEnabled = false;
   private idleTimer: NodeJS.Timeout | undefined;
   private ffmpeg: ChildProcessByStdio<null, Readable, Readable> | undefined;
   private destroyed = false;
@@ -211,7 +211,7 @@ class MusicSession {
     this.player.on("error", (error) => {
       console.error("Audio player error:", error);
       this.current = undefined;
-      this.loopEnabled = false;
+      this.repeatEnabled = false;
       this.cleanupFfmpeg();
       void this.handleIdle();
     });
@@ -243,7 +243,7 @@ class MusicSession {
   }
 
   async skip(): Promise<string> {
-    this.loopEnabled = false;
+    this.repeatEnabled = false;
     this.current = undefined;
     this.cleanupFfmpeg();
     this.player.stop(true);
@@ -279,15 +279,15 @@ class MusicSession {
     return "Resumed playback.";
   }
 
-  toggleLoop(): string {
+  toggleRepeat(): string {
     if (!this.current) {
       throw new UserFacingError("Nothing is playing right now.");
     }
 
-    this.loopEnabled = !this.loopEnabled;
-    return this.loopEnabled
-      ? `Loop is on for ${this.current.title}.`
-      : "Loop is off.";
+    this.repeatEnabled = !this.repeatEnabled;
+    return this.repeatEnabled
+      ? `Repeat is on for ${this.current.title}.`
+      : "Repeat is off.";
   }
 
   getSummary(): string {
@@ -295,7 +295,7 @@ class MusicSession {
 
     if (this.current) {
       lines.push(`Now playing: ${formatTrack(this.current)}`);
-      lines.push(`Loop: ${this.loopEnabled ? "on" : "off"}`);
+      lines.push(`Repeat: ${this.repeatEnabled ? "on" : "off"}`);
     } else {
       lines.push("Nothing is playing right now.");
     }
@@ -331,7 +331,7 @@ class MusicSession {
     this.clearIdleTimer();
     this.queue.length = 0;
     this.current = undefined;
-    this.loopEnabled = false;
+    this.repeatEnabled = false;
     this.cleanupFfmpeg();
     this.player.stop(true);
     this.connection.destroy();
@@ -352,12 +352,12 @@ class MusicSession {
     try {
       this.cleanupFfmpeg();
 
-      if (this.current && this.loopEnabled) {
+      if (this.current && this.repeatEnabled) {
         const started = await this.startTrack(this.current);
 
         if (!started) {
           this.current = undefined;
-          this.loopEnabled = false;
+          this.repeatEnabled = false;
           await this.playNextOrWait();
         }
 
@@ -424,7 +424,7 @@ class MusicSession {
     } catch (error) {
       console.error(`Could not play ${track.url}:`, error);
       this.current = undefined;
-      this.loopEnabled = false;
+      this.repeatEnabled = false;
       this.cleanupFfmpeg();
       await this.announce(`Could not play ${track.title}. Skipping.`);
       return false;
