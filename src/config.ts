@@ -1,77 +1,36 @@
 import "dotenv/config";
+import { z } from "zod";
 
-export type AppConfig = {
-  discordToken: string;
-  clientId: string;
-  homeServerId: string;
-  musicTextChannelId: string;
-  idleTimeoutMs: number;
-  maxTrackSeconds: number;
-  maxQueueSize: number;
-  queueSummaryLimit: number;
-  voiceConnectionTimeoutMs: number;
-  voiceDebug: boolean;
-  ytdlpBinary: string;
-  ffmpegBinary: string;
+const configSchema = z.object({
+  DISCORD_TOKEN: z.string().min(1),
+  DISCORD_CLIENT_ID: z.string().min(1),
+  DISCORD_HOME_SERVER_ID: z.string().min(1),
+  DISCORD_MUSIC_TEXT_CHANNEL_ID: z.string().min(1),
+  IDLE_TIMEOUT_MS: z.coerce.number().positive().default(60_000),
+  MAX_TRACK_SECONDS: z.coerce.number().positive().default(7_200),
+  MAX_QUEUE_SIZE: z.coerce.number().positive().default(25),
+  QUEUE_SUMMARY_LIMIT: z.coerce.number().positive().default(10),
+  VOICE_CONNECTION_TIMEOUT_MS: z.coerce.number().positive().default(30_000),
+  VOICE_DEBUG: z.string().transform(v => ["1", "true", "yes", "on"].includes(v.toLowerCase())).default("false"),
+  YTDLP_BINARY: z.string().default("yt-dlp"),
+  FFMPEG_BINARY: z.string().default("ffmpeg")
+});
+
+const env = configSchema.parse(process.env);
+
+export const config = {
+  discordToken: env.DISCORD_TOKEN,
+  clientId: env.DISCORD_CLIENT_ID,
+  homeServerId: env.DISCORD_HOME_SERVER_ID,
+  musicTextChannelId: env.DISCORD_MUSIC_TEXT_CHANNEL_ID,
+  idleTimeoutMs: env.IDLE_TIMEOUT_MS,
+  maxTrackSeconds: env.MAX_TRACK_SECONDS,
+  maxQueueSize: env.MAX_QUEUE_SIZE,
+  queueSummaryLimit: env.QUEUE_SUMMARY_LIMIT,
+  voiceConnectionTimeoutMs: env.VOICE_CONNECTION_TIMEOUT_MS,
+  voiceDebug: env.VOICE_DEBUG,
+  ytdlpBinary: env.YTDLP_BINARY,
+  ffmpegBinary: env.FFMPEG_BINARY
 };
 
-export function loadConfig(): AppConfig {
-  return {
-    discordToken: readRequired("DISCORD_TOKEN"),
-    clientId: readRequired("DISCORD_CLIENT_ID"),
-    homeServerId: readRequired("DISCORD_HOME_SERVER_ID"),
-    musicTextChannelId: readRequired("DISCORD_MUSIC_TEXT_CHANNEL_ID"),
-    idleTimeoutMs: readNumber("IDLE_TIMEOUT_MS", 60_000),
-    maxTrackSeconds: readNumber("MAX_TRACK_SECONDS", 7_200),
-    maxQueueSize: readNumber("MAX_QUEUE_SIZE", 25),
-    queueSummaryLimit: readNumber("QUEUE_SUMMARY_LIMIT", 10),
-    voiceConnectionTimeoutMs: readNumber("VOICE_CONNECTION_TIMEOUT_MS", 30_000),
-    voiceDebug: readBoolean("VOICE_DEBUG", false),
-    ytdlpBinary: process.env.YTDLP_BINARY?.trim() || "yt-dlp",
-    ffmpegBinary: process.env.FFMPEG_BINARY?.trim() || "ffmpeg"
-  };
-}
-
-function readBoolean(name: string, fallback: boolean): boolean {
-  const rawValue = process.env[name]?.trim().toLowerCase();
-
-  if (!rawValue) {
-    return fallback;
-  }
-
-  if (["1", "true", "yes", "on"].includes(rawValue)) {
-    return true;
-  }
-
-  if (["0", "false", "no", "off"].includes(rawValue)) {
-    return false;
-  }
-
-  throw new Error(`${name} must be true or false`);
-}
-
-function readRequired(name: string): string {
-  const value = process.env[name]?.trim();
-
-  if (!value) {
-    throw new Error(`Missing required environment variable: ${name}`);
-  }
-
-  return value;
-}
-
-function readNumber(name: string, fallback: number): number {
-  const rawValue = process.env[name]?.trim();
-
-  if (!rawValue) {
-    return fallback;
-  }
-
-  const value = Number(rawValue);
-
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new Error(`${name} must be a positive number`);
-  }
-
-  return value;
-}
+export type AppConfig = typeof config;
