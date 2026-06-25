@@ -26,6 +26,6 @@ export const commandDefinitions = [
     .setName("stop")
     .setDescription("Stop playback, clear the queue, and leave the voice channel"),
   new SlashCommandBuilder()
-    .setName("loop")
-    .setDescription("Toggle looping for the current track")
+    .setName("repeat")
+    .setDescription("Toggle repeating for the current track")
 ].map((command) => command.toJSON());

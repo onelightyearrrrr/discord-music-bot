@@ -60,8 +60,8 @@ async function handleCommand(
     case "stop":
       await replyPublic(interaction, music.stop(await getUserVoiceChannelId(interaction)));
       return;
-    case "loop":
-      await replyPublic(interaction, music.loop(await getUserVoiceChannelId(interaction)));
+    case "repeat":
+      await replyPublic(interaction, music.repeat(await getUserVoiceChannelId(interaction)));
       return;
     default:
       throw new UserFacingError("Unknown music command.");

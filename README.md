@@ -146,9 +146,9 @@ sudo systemctl start discord-music-bot
 ## Commands
 
 - `/play query:<YouTube URL or search>`: plays now or adds one track to the queue
-- `/queue`: shows the current track, loop state, and next queued tracks
-- `/skip`: skips the current track and clears loop
+- `/queue`: shows the current track, repeat state, and next queued tracks
+- `/skip`: skips the current track and clears repeat
 - `/pause`: pauses the current track
 - `/resume`: resumes the current track
 - `/stop`: ends the music session and disconnects the bot
-- `/loop`: toggles looping for the current track
+- `/repeat`: toggles repeating for the current track

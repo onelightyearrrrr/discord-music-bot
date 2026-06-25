@@ -25,7 +25,7 @@ The ordered list of Tracks waiting to play in a Music Session. New Playback Requ
 _Avoid_: Playlist, backlog
 
 **Queue Summary**:
-A user-facing view of the current Track, Loop state, and up to the next 10 queued Tracks in a Music Session.
+A user-facing view of the current Track, Repeat state, and up to the next 10 queued Tracks in a Music Session.
 _Avoid_: Full queue dump, playlist view
 
 **Voice Channel**:
@@ -61,17 +61,17 @@ A user-facing problem where a Playback Request cannot be resolved to a playable 
 _Avoid_: Download error, extraction crash
 
 **Stop**:
-A Playback Control that ends the Music Session by stopping the current Track, clearing the Queue, clearing Loop, and disconnecting the bot from the Voice Channel.
+A Playback Control that ends the Music Session by stopping the current Track, clearing the Queue, clearing Repeat, and disconnecting the bot from the Voice Channel.
 _Avoid_: Quit, leave, kill
 
 **Pause**:
 A Playback Control that temporarily suspends the current Track while preserving the Music Session and Queue.
 _Avoid_: Stop, mute, hold
 
-**Loop**:
+**Repeat**:
 A Playback Control that toggles repeated playback of the current Track within the active Music Session.
-_Avoid_: Repeat, replay, duplicate
+_Avoid_: Loop, replay, duplicate
 
 **Skip**:
-A Playback Control that moves the Music Session past the current Track and clears Loop.
+A Playback Control that moves the Music Session past the current Track and clears Repeat.
 _Avoid_: Next, jump
