@@ -1,5 +1,3 @@
-import { spawn, type ChildProcessByStdio } from "node:child_process";
-import type { Readable } from "node:stream";
 import {
   AudioPlayerStatus,
   createAudioPlayer,
@@ -14,151 +12,44 @@ import {
 } from "@discordjs/voice";
 import { PermissionFlagsBits } from "discord.js";
 import type { Client, Guild, VoiceBasedChannel } from "discord.js";
-import type { AppConfig } from "../config.js";
+import { config } from "../config.js";
 import { EnqueueResult, Track, UserFacingError } from "./types.js";
 import { formatDuration, resolveAudioStreamUrl } from "./youtube.js";
 
-export class MusicService {
-  private session: MusicSession | undefined;
-
-  constructor(
-    private readonly client: Client,
-    private readonly config: AppConfig
-  ) {}
-
-  async enqueue(
-    guild: Guild,
-    voiceChannel: VoiceBasedChannel,
-    track: Track
-  ): Promise<EnqueueResult> {
-    const session = await this.getOrCreateSession(guild, voiceChannel);
-
-    if (session.voiceChannelId !== voiceChannel.id) {
-      throw new UserFacingError("I am already playing in another voice channel.");
-    }
-
-    return session.enqueue(track);
-  }
-
-  getSummary(): string {
-    if (!this.session) {
-      return "Nothing is playing and the queue is empty.";
-    }
-
-    return this.session.getSummary();
-  }
-
-  async skip(voiceChannelId: string): Promise<string> {
-    const session = this.requireSessionInVoiceChannel(voiceChannelId);
-    return session.skip();
-  }
-
-  pause(voiceChannelId: string): string {
-    const session = this.requireSessionInVoiceChannel(voiceChannelId);
-    return session.pause();
-  }
-
-  resume(voiceChannelId: string): string {
-    const session = this.requireSessionInVoiceChannel(voiceChannelId);
-    return session.resume();
-  }
-
-  stop(voiceChannelId: string): string {
-    const session = this.requireSessionInVoiceChannel(voiceChannelId);
-    session.destroy();
-    this.session = undefined;
-    return "Stopped playback, cleared the queue, and left the voice channel.";
-  }
-
-  loop(voiceChannelId: string): string {
-    const session = this.requireSessionInVoiceChannel(voiceChannelId);
-    return session.toggleLoop();
-  }
-
-  private async getOrCreateSession(
-    guild: Guild,
-    voiceChannel: VoiceBasedChannel
-  ): Promise<MusicSession> {
-    if (this.session) {
-      return this.session;
-    }
-
-    const session = await MusicSession.create({
-      client: this.client,
-      config: this.config,
-      guild,
-      voiceChannel,
-      onDestroyed: (destroyedSession) => {
-        if (this.session === destroyedSession) {
-          this.session = undefined;
-        }
-      }
-    });
-
-    this.session = session;
-    return session;
-  }
-
-  private requireSessionInVoiceChannel(voiceChannelId: string): MusicSession {
-    if (!this.session) {
-      throw new UserFacingError("Nothing is playing right now.");
-    }
-
-    if (this.session.voiceChannelId !== voiceChannelId) {
-      throw new UserFacingError("Join the active voice channel before controlling playback.");
-    }
-
-    return this.session;
-  }
-}
-
-type MusicSessionOptions = {
-  client: Client;
-  config: AppConfig;
-  guild: Guild;
-  voiceChannel: VoiceBasedChannel;
-  onDestroyed: (session: MusicSession) => void;
-};
-
-class MusicSession {
+export class MusicSession {
   readonly voiceChannelId: string;
 
   private readonly client: Client;
-  private readonly config: AppConfig;
   private readonly textChannelId: string;
-  private readonly onDestroyed: (session: MusicSession) => void;
   private readonly connection: VoiceConnection;
   private readonly player: AudioPlayer;
   private readonly queue: Track[] = [];
   private current: Track | undefined;
   private loopEnabled = false;
   private idleTimer: NodeJS.Timeout | undefined;
-  private ffmpeg: ChildProcessByStdio<null, Readable, Readable> | undefined;
   private destroyed = false;
   private handlingIdle = false;
 
-  static async create(options: MusicSessionOptions): Promise<MusicSession> {
-    await assertBotCanUseVoiceChannel(
-      options.guild,
-      options.voiceChannel,
-      options.config.voiceDebug
-    );
+  static async create(
+    client: Client,
+    guild: Guild,
+    voiceChannel: VoiceBasedChannel
+  ): Promise<MusicSession> {
+    await assertBotCanUseVoiceChannel(guild, voiceChannel);
 
     const player = createAudioPlayer();
     const connection = joinVoiceChannel({
-      channelId: options.voiceChannel.id,
-      guildId: options.guild.id,
-      adapterCreator: options.guild.voiceAdapterCreator as DiscordGatewayAdapterCreator,
+      channelId: voiceChannel.id,
+      guildId: guild.id,
+      adapterCreator: guild.voiceAdapterCreator as DiscordGatewayAdapterCreator,
       selfDeaf: true
     });
 
-    connection.on("stateChange", (oldState, newState) => {
-      if (options.config.voiceDebug) {
-        console.log(
-          `Voice connection state: ${oldState.status} -> ${newState.status}`
-        );
-      }
-    });
+    if (config.voiceDebug) {
+      connection.on("stateChange", (oldState, newState) => {
+        console.log(`Voice connection state: ${oldState.status} -> ${newState.status}`);
+      });
+    }
 
     connection.on("error", (error) => {
       console.error("Voice connection error:", error);
@@ -167,42 +58,27 @@ class MusicSession {
     connection.subscribe(player);
 
     try {
-      await entersState(
-        connection,
-        VoiceConnectionStatus.Ready,
-        options.config.voiceConnectionTimeoutMs
-      );
+      await entersState(connection, VoiceConnectionStatus.Ready, config.voiceConnectionTimeoutMs);
     } catch (error) {
       connection.destroy();
-      console.error(
-        `Voice connection did not become ready for channel ${options.voiceChannel.id}:`,
-        error
-      );
-      throw new UserFacingError(
-        "I could not join the voice channel. Check my Connect/Speak permissions and the LXC network/firewall UDP access."
-      );
+      console.error(`Voice connection did not become ready for channel ${voiceChannel.id}:`, error);
+      throw new UserFacingError("I could not join the voice channel. Check permissions and network.");
     }
 
-    return new MusicSession({
-      ...options,
-      connection,
-      player
-    });
+    return new MusicSession(client, voiceChannel.id, connection, player);
   }
 
   private constructor(
-    options: MusicSessionOptions & {
-      connection: VoiceConnection;
-      player: AudioPlayer;
-    }
+    client: Client,
+    voiceChannelId: string,
+    connection: VoiceConnection,
+    player: AudioPlayer
   ) {
-    this.client = options.client;
-    this.config = options.config;
-    this.textChannelId = options.config.musicTextChannelId;
-    this.onDestroyed = options.onDestroyed;
-    this.connection = options.connection;
-    this.player = options.player;
-    this.voiceChannelId = options.voiceChannel.id;
+    this.client = client;
+    this.voiceChannelId = voiceChannelId;
+    this.textChannelId = config.musicTextChannelId;
+    this.connection = connection;
+    this.player = player;
 
     this.player.on(AudioPlayerStatus.Idle, () => {
       void this.handleIdle();
@@ -212,7 +88,6 @@ class MusicSession {
       console.error("Audio player error:", error);
       this.current = undefined;
       this.loopEnabled = false;
-      this.cleanupFfmpeg();
       void this.handleIdle();
     });
 
@@ -225,8 +100,8 @@ class MusicSession {
     this.clearIdleTimer();
 
     if (this.current || this.player.state.status !== AudioPlayerStatus.Idle) {
-      if (this.queue.length >= this.config.maxQueueSize) {
-        throw new UserFacingError(`The queue is full at ${this.config.maxQueueSize} tracks.`);
+      if (this.queue.length >= config.maxQueueSize) {
+        throw new UserFacingError(`The queue is full at ${config.maxQueueSize} tracks.`);
       }
 
       this.queue.push(track);
@@ -236,7 +111,7 @@ class MusicSession {
     const started = await this.startTrack(track);
 
     if (!started) {
-      throw new UserFacingError("Could not start playback. Check the bot logs for details.");
+      throw new UserFacingError("Could not start playback. Check the bot logs.");
     }
 
     return { status: "playing", track };
@@ -245,7 +120,6 @@ class MusicSession {
   async skip(): Promise<string> {
     this.loopEnabled = false;
     this.current = undefined;
-    this.cleanupFfmpeg();
     this.player.stop(true);
 
     if (this.queue.length === 0) {
@@ -285,9 +159,7 @@ class MusicSession {
     }
 
     this.loopEnabled = !this.loopEnabled;
-    return this.loopEnabled
-      ? `Loop is on for ${this.current.title}.`
-      : "Loop is off.";
+    return this.loopEnabled ? `Loop is on for ${this.current.title}.` : "Loop is off.";
   }
 
   getSummary(): string {
@@ -307,8 +179,7 @@ class MusicSession {
 
     lines.push("Up next:");
 
-    const visibleTracks = this.queue.slice(0, this.config.queueSummaryLimit);
-
+    const visibleTracks = this.queue.slice(0, config.queueSummaryLimit);
     visibleTracks.forEach((track, index) => {
       lines.push(`${index + 1}. ${formatTrack(track)}`);
     });
@@ -332,10 +203,8 @@ class MusicSession {
     this.queue.length = 0;
     this.current = undefined;
     this.loopEnabled = false;
-    this.cleanupFfmpeg();
     this.player.stop(true);
     this.connection.destroy();
-    this.onDestroyed(this);
 
     if (reason) {
       console.log(reason);
@@ -350,8 +219,6 @@ class MusicSession {
     this.handlingIdle = true;
 
     try {
-      this.cleanupFfmpeg();
-
       if (this.current && this.loopEnabled) {
         const started = await this.startTrack(this.current);
 
@@ -389,32 +256,12 @@ class MusicSession {
 
   private async startTrack(track: Track): Promise<boolean> {
     this.clearIdleTimer();
-    this.cleanupFfmpeg();
     this.current = track;
 
     try {
-      const audioUrl = await resolveAudioStreamUrl(track, this.config);
-      const ffmpeg = spawn(this.config.ffmpegBinary, buildFfmpegArgs(audioUrl), {
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"]
-      });
-      this.ffmpeg = ffmpeg;
-
-      ffmpeg.stderr.setEncoding("utf8");
-      ffmpeg.stderr.on("data", (chunk: string) => {
-        const message = chunk.trim();
-
-        if (message) {
-          console.warn(`ffmpeg: ${message}`);
-        }
-      });
-
-      ffmpeg.on("error", (error) => {
-        console.error("Could not start ffmpeg:", error);
-      });
-
-      const resource = createAudioResource(ffmpeg.stdout, {
-        inputType: StreamType.OggOpus,
+      const streamUrl = await resolveAudioStreamUrl(track, config);
+      const resource = createAudioResource(streamUrl, {
+        inputType: StreamType.Arbitrary,
         metadata: track
       });
 
@@ -425,7 +272,6 @@ class MusicSession {
       console.error(`Could not play ${track.url}:`, error);
       this.current = undefined;
       this.loopEnabled = false;
-      this.cleanupFfmpeg();
       await this.announce(`Could not play ${track.title}. Skipping.`);
       return false;
     }
@@ -438,7 +284,7 @@ class MusicSession {
       void this.announce("Queue finished. Leaving the voice channel.").finally(() => {
         this.destroy();
       });
-    }, this.config.idleTimeoutMs);
+    }, config.idleTimeoutMs);
   }
 
   private clearIdleTimer(): void {
@@ -446,18 +292,6 @@ class MusicSession {
       clearTimeout(this.idleTimer);
       this.idleTimer = undefined;
     }
-  }
-
-  private cleanupFfmpeg(): void {
-    if (!this.ffmpeg) {
-      return;
-    }
-
-    if (!this.ffmpeg.killed) {
-      this.ffmpeg.kill("SIGKILL");
-    }
-
-    this.ffmpeg = undefined;
   }
 
   private async announce(content: string): Promise<void> {
@@ -473,42 +307,13 @@ class MusicSession {
   }
 }
 
-function buildFfmpegArgs(audioUrl: string): string[] {
-  return [
-    "-hide_banner",
-    "-loglevel",
-    "warning",
-    "-reconnect",
-    "1",
-    "-reconnect_streamed",
-    "1",
-    "-reconnect_delay_max",
-    "5",
-    "-i",
-    audioUrl,
-    "-vn",
-    "-acodec",
-    "libopus",
-    "-b:a",
-    "96k",
-    "-ar",
-    "48000",
-    "-ac",
-    "2",
-    "-f",
-    "ogg",
-    "pipe:1"
-  ];
-}
-
 function formatTrack(track: Track): string {
   return `${track.title} (${formatDuration(track.durationSeconds)}) - requested by ${track.requestedByName}`;
 }
 
 async function assertBotCanUseVoiceChannel(
   guild: Guild,
-  voiceChannel: VoiceBasedChannel,
-  voiceDebug: boolean
+  voiceChannel: VoiceBasedChannel
 ): Promise<void> {
   const me = guild.members.me ?? (await guild.members.fetchMe());
   const permissions = voiceChannel.permissionsFor(me);
@@ -527,12 +332,6 @@ async function assertBotCanUseVoiceChannel(
 
   if (voiceChannel.full && !permissions.has(PermissionFlagsBits.MoveMembers)) {
     throw new UserFacingError("That voice channel is full.");
-  }
-
-  if (voiceDebug) {
-    console.log(
-      `Voice preflight ok: channel=${voiceChannel.id} userLimit=${voiceChannel.userLimit || "none"} members=${voiceChannel.members.size}`
-    );
   }
 }
 

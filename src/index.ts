@@ -6,18 +6,18 @@ import {
   type ChatInputCommandInteraction,
   type VoiceBasedChannel
 } from "discord.js";
-import { loadConfig } from "./config.js";
-import { MusicService } from "./music/session.js";
+import { config } from "./config.js";
+import { MusicSession } from "./music/session.js";
 import { EnqueueResult, UserFacingError } from "./music/types.js";
 import { formatDuration, resolveTrack } from "./music/youtube.js";
 
-const config = loadConfig();
 logStartupDiagnostics();
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates]
 });
-const music = new MusicService(client, config);
+
+let musicSession: MusicSession | undefined;
 
 client.once(Events.ClientReady, (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}`);
@@ -46,22 +46,26 @@ async function handleCommand(
       await handlePlay(interaction);
       return;
     case "queue":
-      await interaction.reply(music.getSummary());
+      await interaction.reply(musicSession?.getSummary() ?? "Nothing is playing and the queue is empty.");
       return;
     case "skip":
-      await replyPublic(interaction, await music.skip(await getUserVoiceChannelId(interaction)));
+      await replyPublic(interaction, await requireSession(interaction).skip());
       return;
     case "pause":
-      await replyPublic(interaction, music.pause(await getUserVoiceChannelId(interaction)));
+      await replyPublic(interaction, requireSession(interaction).pause());
       return;
     case "resume":
-      await replyPublic(interaction, music.resume(await getUserVoiceChannelId(interaction)));
+      await replyPublic(interaction, requireSession(interaction).resume());
       return;
-    case "stop":
-      await replyPublic(interaction, music.stop(await getUserVoiceChannelId(interaction)));
+    case "stop": {
+      const session = requireSession(interaction);
+      session.destroy();
+      musicSession = undefined;
+      await replyPublic(interaction, "Stopped playback, cleared the queue, and left the voice channel.");
       return;
+    }
     case "loop":
-      await replyPublic(interaction, music.loop(await getUserVoiceChannelId(interaction)));
+      await replyPublic(interaction, requireSession(interaction).toggleLoop());
       return;
     default:
       throw new UserFacingError("Unknown music command.");
@@ -89,12 +93,41 @@ async function handlePlay(
     config
   );
 
-  const result = await music.enqueue(interaction.guild!, voiceChannel, track);
+  const session = await getOrCreateSession(interaction, voiceChannel);
+  const result = await session.enqueue(track);
   await sendPublicPlaybackResponse(interaction, result);
 
   await interaction.deleteReply().catch(async () => {
     await interaction.editReply("Done.");
   });
+}
+
+function requireSession(interaction: ChatInputCommandInteraction): MusicSession {
+  if (!musicSession) {
+    throw new UserFacingError("Nothing is playing right now.");
+  }
+
+  const member = interaction.guild?.members.cache.get(interaction.user.id);
+  if (!member?.voice.channel || member.voice.channel.id !== musicSession.voiceChannelId) {
+    throw new UserFacingError("Join the active voice channel before controlling playback.");
+  }
+
+  return musicSession;
+}
+
+async function getOrCreateSession(
+  interaction: ChatInputCommandInteraction,
+  voiceChannel: VoiceBasedChannel
+): Promise<MusicSession> {
+  if (musicSession) {
+    if (musicSession.voiceChannelId !== voiceChannel.id) {
+      throw new UserFacingError("I am already playing in another voice channel.");
+    }
+    return musicSession;
+  }
+
+  musicSession = await MusicSession.create(client, interaction.guild!, voiceChannel);
+  return musicSession;
 }
 
 async function getUserVoiceChannel(
@@ -112,12 +145,6 @@ async function getUserVoiceChannel(
   }
 
   return voiceChannel;
-}
-
-async function getUserVoiceChannelId(
-  interaction: ChatInputCommandInteraction
-): Promise<string> {
-  return (await getUserVoiceChannel(interaction)).id;
 }
 
 async function getDisplayName(
